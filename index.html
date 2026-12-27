@@ -60,7 +60,7 @@ aside,.card>.open{background:#ffffff0f}
 <div id="list" class="layout" hidden>
 <aside><input id="cq" type="search" placeholder="Kategorilerde ara"><div id="cats"></div></aside>
 <main>
-<div id="now" hidden><video id="v" controls playsinline></video><div class="row"><b id="title"></b><button id="close">Kapat</button></div><div id="eps" class="row"></div></div>
+<div id="now" hidden><video id="v" controls playsinline></video><div class="row"><b id="title"></b><button id="close">Kapat</button><a id="vlc" class="btn" style="background:#ffffff17;padding:9px 14px;color:inherit;text-decoration:none">VLC ile aç</a></div><div id="eps" class="row"></div></div>
 <h2 id="head"></h2><div id="grid" class="grid"></div>
 <div class="row"><button id="more">Daha fazla göster</button></div>
 </main>
@@ -114,15 +114,24 @@ function draw(){
     const f=button(favs.includes(key(i))?'♥':'♡',()=>{favs=favs.includes(key(i))?favs.filter(x=>x!==key(i)):[...favs,key(i)];save('fav',favs);draw()},'fav');
     f.setAttribute('aria-label','Favori');card.append(open,f);return card}));
 }
-function stop(){if(hls){hls.destroy();hls=null}const v=$('v');v.pause();v.removeAttribute('src');v.load();$('now').hidden=true;$('msg').textContent=''}
-const fail=()=>{$('msg').textContent='Yayın açılamadı. Adres kapalı, biçim desteklenmiyor veya sunucu erişime izin vermiyor olabilir.'};
+function stop(){$('vlc').hidden=true;$('v').onerror=null;if(hls){hls.destroy();hls=null}const v=$('v');v.pause();v.removeAttribute('src');v.load();$('now').hidden=true;$('msg').textContent=''}
+const fail=()=>{$('msg').textContent='Tarayıcıda açılamadı. "VLC ile aç" düğmesini dene (VLC uygulaması yüklü olmalı).'};
 function start(i,url,label){
   stop();$('now').hidden=false;$('title').textContent=label;
   recent=[key(i),...recent.filter(x=>x!==key(i))].slice(0,30);save('son',recent);
   if(!url){$('msg').textContent='Örnek içerikte yayın yok. Önce kendi listeni yükle.';return}
-  const v=$('v');v.onerror=fail;
-  if(/\.m3u8(\?|$)/i.test(url)&&window.Hls&&Hls.isSupported()){
-    hls=new Hls();hls.on(Hls.Events.ERROR,(e,d)=>{if(d.fatal)fail()});hls.loadSource(url);hls.attachMedia(v);
+  $('vlc').hidden=false;$('vlc').href='vlc-x-callback://x-callback-url/stream?url='+encodeURIComponent(url);
+  const m=i.type==='tv'&&url.match(/^(https?:\/\/[^\/]+)\/(?:live\/)?([^\/]+)\/([^\/]+)\/(\d+)(\.ts)?$/i);
+  play(m?[m[1]+'/live/'+m[2]+'/'+m[3]+'/'+m[4]+'.m3u8',url]:[url]);
+}
+function play(urls){
+  const v=$('v'),url=urls[0];
+  if(hls){hls.destroy();hls=null}
+  let done=false;
+  const next=()=>{if(done)return;done=true;if(urls.length>1)play(urls.slice(1));else fail()};
+  v.onerror=next;
+  if(/\.m3u8(\?|$)/i.test(url)&&window.Hls&&Hls.isSupported()&&!window.ManagedMediaSource){
+    hls=new Hls();hls.on(Hls.Events.ERROR,(e,d)=>{if(d.fatal)next()});hls.loadSource(url);hls.attachMedia(v);
   }else v.src=url;
   v.play().catch(()=>{});
 }
@@ -153,9 +162,16 @@ $('form').onsubmit=async e=>{
   e.preventDefault();const url=$('url').value.trim();
   if(!url){$('err').textContent='Liste adresini yaz.';return}
   $('err').textContent='Yükleniyor';
-  try{const res=await fetch(url);if(!res.ok)throw 0;
-    if(load(await res.text()))$('modal').hidden=true;else $('err').textContent='Bu adreste M3U listesi bulunamadı.';
-  }catch(x){$('err').textContent='Liste alınamadı. Sunucu tarayıcıdan erişime izin vermiyor olabilir; listeyi indirip "Dosyadan yükle" ile aç.'}
+  const full=/^https?:\/\//i.test(url)?url:'http://'+url;
+  const other=/^https:/i.test(full)?full.replace(/^https:/i,'http:'):full.replace(/^http:/i,'https:');
+  let reached=false;
+  for(const u of [full,other]){
+    const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
+    try{const res=await fetch(u,{signal:c.signal});
+      if(res.ok){reached=true;if(load(await res.text())){$('modal').hidden=true;return}}
+    }catch(x){}finally{clearTimeout(t)}
+  }
+  $('err').textContent=reached?'Bu adreste M3U listesi bulunamadı.':'http ve https denendi, liste alınamadı. Listeyi indirip "Dosyadan yükle" ile aç.';
 };
 $('back').onclick=home;
 $('close').onclick=stop;
